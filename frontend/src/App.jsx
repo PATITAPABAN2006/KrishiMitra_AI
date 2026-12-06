@@ -3,6 +3,8 @@ import Layout from "./components/layout/Layout";
 import DashboardPage from "./pages/DashboardPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
+import SchemeDetailPage from "./pages/SchemeDetailPage";
+import SchemesPage from "./pages/SchemesPage";
 import ProtectedRoute from "./routes/ProtectedRoute";
 
 export default function App() {
@@ -17,6 +19,22 @@ export default function App() {
           element={
             <ProtectedRoute>
               <DashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/schemes"
+          element={
+            <ProtectedRoute>
+              <SchemesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/schemes/:slug"
+          element={
+            <ProtectedRoute>
+              <SchemeDetailPage />
             </ProtectedRoute>
           }
         />
