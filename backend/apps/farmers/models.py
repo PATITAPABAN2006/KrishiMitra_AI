@@ -29,6 +29,7 @@ class FarmerProfile(models.Model):
     )
     state = models.CharField(max_length=100, blank=True, default="")
     district = models.CharField(max_length=100, blank=True, default="")
+    block = models.CharField(max_length=100, blank=True, default="")
     village = models.CharField(max_length=150, blank=True, default="")
     land_area_acres = models.DecimalField(
         max_digits=8,
@@ -51,5 +52,3 @@ class FarmerProfile(models.Model):
 
     def __str__(self):
         return f"{self.full_name or self.user.username} ({self.preferred_language})"
-
-# Create your models here.

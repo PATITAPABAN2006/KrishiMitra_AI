@@ -70,3 +70,51 @@ class FarmerProfileTests(APITestCase):
 
         self.farmer_b.farmer_profile.refresh_from_db()
         self.assertEqual(self.farmer_b.farmer_profile.district, "Cuttack")
+
+    def test_farmer_can_update_block_and_clear_land_area_to_null(self):
+        self.client.force_authenticate(user=self.farmer_a)
+
+        res = self.client.patch(
+            self.url,
+            {"block": "Bahanaga", "land_area_acres": None},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["block"], "Bahanaga")
+        self.assertIsNone(res.data["land_area_acres"])
+        self.assertEqual(res.data["district"], "Balasore")
+
+    def test_profile_completion_counts_zero_acres_and_false_tax_status(self):
+        self.client.force_authenticate(user=self.farmer_a)
+
+        res = self.client.patch(
+            self.url,
+            {
+                "block": "Bahanaga",
+                "land_area_acres": "0.00",
+                "is_income_tax_payer": False,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        completion = res.data["profile_completion"]
+
+        self.assertEqual(completion["completed_fields"], 5)
+        self.assertEqual(completion["total_fields"], 11)
+        self.assertEqual(completion["percentage"], 45)
+
+        missing_keys = [item["field"] for item in completion["missing_fields"]]
+        self.assertNotIn("block", missing_keys)
+        self.assertNotIn("land_area_acres", missing_keys)
+        self.assertNotIn("is_income_tax_payer", missing_keys)
+        self.assertIn("full_name", missing_keys)
+
+    def test_farmer_cannot_override_read_only_profile_completion(self):
+        self.client.force_authenticate(user=self.farmer_a)
+        res = self.client.patch(
+            self.url,
+            {"profile_completion": {"percentage": 100}},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertNotEqual(res.data["profile_completion"]["percentage"], 100)
