@@ -150,9 +150,7 @@ MAILERS = {
     },
 }
 
-CORS_ALLOW_ALL_ORIGINS = True
-AUTH_USER_MODEL = "accounts.User"
-
+# CORS_ALLOW_ALL_ORIGINS = True
 from datetime import timedelta
 
 AUTH_USER_MODEL = "accounts.User"
