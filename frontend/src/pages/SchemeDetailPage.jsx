@@ -57,9 +57,9 @@ export default function SchemeDetailPage() {
     return (
       <div role="status" className="space-y-4">
         <span className="sr-only">Loading scheme details...</span>
-        {["h-40", "h-48", "h-48"].map((height) => (
+        {["h-40", "h-48", "h-48"].map((height, idx) => (
           <div
-            key={height}
+            key={`${height}-${idx}`}
             aria-hidden="true"
             className={`animate-pulse motion-reduce:animate-none ${height} ${glassCard}`}
           />
@@ -143,16 +143,25 @@ export default function SchemeDetailPage() {
               </p>
             </div>
 
-            {scheme.official_source_url && (
-              <a
-                href={scheme.official_source_url}
-                target="_blank"
-                rel="noopener noreferrer"
+            <div className="flex flex-wrap gap-3">
+              <Link
+                to={`/schemes/${scheme.slug}/eligibility`}
                 className="inline-flex min-h-12 shrink-0 items-center justify-center rounded-xl bg-amber-300 px-5 py-2.5 text-sm font-semibold text-emerald-950 shadow-md transition hover:bg-amber-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                Open Official Portal ↗
-              </a>
-            )}
+                Check Eligibility →
+              </Link>
+              {scheme.official_source_url && (
+                <a
+                  href={scheme.official_source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  referrerPolicy="no-referrer"
+                  className="inline-flex min-h-12 shrink-0 items-center justify-center rounded-xl border border-white/25 bg-white/10 px-5 py-2.5 text-sm font-semibold text-white backdrop-blur-md transition hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  Open Official Portal ↗
+                </a>
+              )}
+            </div>
           </div>
         </motion.header>
 
@@ -209,6 +218,7 @@ export default function SchemeDetailPage() {
                             href={doc.source_url}
                             target="_blank"
                             rel="noopener noreferrer"
+                            referrerPolicy="no-referrer"
                             className="font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
                           >
                             View Source ↗
@@ -261,6 +271,7 @@ export default function SchemeDetailPage() {
                         href={scheme.official_source_url}
                         target="_blank"
                         rel="noopener noreferrer"
+                        referrerPolicy="no-referrer"
                         className="text-emerald-700 hover:underline dark:text-emerald-400"
                       >
                         {scheme.official_source_url}

@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/layout/Layout";
 import DashboardPage from "./pages/DashboardPage";
+import EligibilityCheckPage from "./pages/EligibilityCheckPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import SchemeDetailPage from "./pages/SchemeDetailPage";
@@ -35,6 +36,14 @@ export default function App() {
           element={
             <ProtectedRoute>
               <SchemeDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/schemes/:slug/eligibility"
+          element={
+            <ProtectedRoute>
+              <EligibilityCheckPage />
             </ProtectedRoute>
           }
         />
