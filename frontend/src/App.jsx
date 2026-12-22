@@ -7,6 +7,7 @@ import RegisterPage from "./pages/RegisterPage";
 import SchemeDetailPage from "./pages/SchemeDetailPage";
 import SchemesPage from "./pages/SchemesPage";
 import ProtectedRoute from "./routes/ProtectedRoute";
+import VoiceAssistantPage from "./pages/VoiceAssistantPage";
 
 export default function App() {
   return (
@@ -44,6 +45,14 @@ export default function App() {
           element={
             <ProtectedRoute>
               <EligibilityCheckPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/voice"
+          element={
+            <ProtectedRoute>
+              <VoiceAssistantPage />
             </ProtectedRoute>
           }
         />
