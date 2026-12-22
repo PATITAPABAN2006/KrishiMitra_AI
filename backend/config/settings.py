@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'apps.schemes',
     'apps.eligibility',
     'apps.applications',
+    'apps.voice',
 
     'django.contrib.admin',
     'django.contrib.auth',
@@ -172,4 +173,11 @@ SIMPLE_JWT = {
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+]
+
+CORS_EXPOSE_HEADERS = [
+    "X-Voice-Interaction-Id",
+    "X-Voice-Provider",
+    "X-Voice-Language",
+    "X-Voice-Duration-Ms",
 ]

@@ -23,4 +23,5 @@ urlpatterns = [
     path("api/v1/farmers/", include("apps.farmers.urls")),
     path("api/v1/schemes/", include("apps.schemes.urls")),
     path("api/v1/eligibility/", include("apps.eligibility.urls")),
+    path("api/v1/voice/", include("apps.voice.urls")),
 ]
