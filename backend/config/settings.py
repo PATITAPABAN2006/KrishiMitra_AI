@@ -50,6 +50,10 @@ INSTALLED_APPS = [
     'apps.eligibility',
     'apps.applications',
     'apps.voice',
+    'apps.conversations',
+    'apps.rag',
+    'apps.ai_assistant',
+    
 
     'django.contrib.admin',
     'django.contrib.auth',

@@ -2,101 +2,127 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import VoiceAssistantPage from "./VoiceAssistantPage";
 import {
-  getVoiceHistory,
-  synthesizeSpeech,
-  transcribeAudio,
-} from "../services/voiceService";
+  listConversations,
+  sendChatMessage,
+  sendVoiceTurn,
+} from "../services/assistantService";
 
-vi.mock("../services/voiceService", () => ({
-  getVoiceHistory: vi.fn(),
-  synthesizeSpeech: vi.fn(),
-  transcribeAudio: vi.fn(),
-}));
+vi.mock("../services/assistantService", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    listConversations: vi.fn(),
+    getConversationDetail: vi.fn(),
+    sendChatMessage: vi.fn(),
+    sendVoiceTurn: vi.fn(),
+  };
+});
 
-describe("VoiceAssistantPage", () => {
+describe("VoiceAssistantPage (Unified Auto-Speaking AI Assistant)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    window.URL.createObjectURL = vi.fn(() => "blob:mock-audio");
+    window.URL.createObjectURL = vi.fn(() => "blob:auto-reply");
     window.URL.revokeObjectURL = vi.fn();
-    getVoiceHistory.mockResolvedValue([]);
+    listConversations.mockResolvedValue([]);
   });
 
-  it("renders Obsidian Voice Studio, language tabs, and zero-PII notice", async () => {
+  it("renders assistant, language tabs, quick actions, and Zero-PII notice", async () => {
     render(<VoiceAssistantPage />);
-
-    expect(screen.getByRole("heading", { name: /voice assistant studio/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /krishimitra ai assistant/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /ଓଡ଼ିଆ/i })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: /हिन्दी/i })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /english/i })).toBeInTheDocument();
-    expect(screen.getByText(/zero-pii protection/i)).toBeInTheDocument();
-
-    await waitFor(() => expect(getVoiceHistory).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/zero-pii guard/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /check my combined benefits/i })).toBeInTheDocument();
+    await waitFor(() => expect(listConversations).toHaveBeenCalledTimes(1));
   });
 
-  it("synthesizes Odia speech and shows cartesia provider badge", async () => {
-    synthesizeSpeech.mockResolvedValue({
-      audioUrl: "blob:odia-audio",
-      provider: "cartesia",
-      language: "od",
-      durationMs: 640,
-      interactionId: "1",
+  it("runs hands-free voice turn and renders transcript + auto-reply + replay button", async () => {
+    sendVoiceTurn.mockResolvedValue({
+      conversation_id: "conv-1",
+      channel: "VOICE",
+      transcript: "ମୋ ଟଙ୍କା କାହିଁକି ବନ୍ଦ ହେଲା?",
+      stt_provider: "groq-whisper",
+      reply_text: "ଆପଣଙ୍କ NPCI DBT ଲିଙ୍କ୍ ସକ୍ରିୟ କରନ୍ତୁ।",
+      llm_provider: "gemini",
+      tts_provider: "cartesia",
+      audio_base64: btoa("RIFFmock"),
+      audio_content_type: "audio/wav",
+      pii_warning: { detected: false, types: [], message: null },
+      sources: [],
+      benefit_breakdown: [],
+      additional_eligible_supports: [],
     });
 
     render(<VoiceAssistantPage />);
-    fireEvent.click(screen.getByRole("button", { name: /generate & play voice/i }));
+    const fileInput = screen.getByLabelText(/upload audio question/i);
+    const file = new File(["RIFFfake"], "q.wav", { type: "audio/wav" });
+    fireEvent.change(fileInput, { target: { files: [file] } });
 
-    expect(await screen.findByText(/cartesia • 640ms/i)).toBeInTheDocument();
-    const audioEl = screen.getByLabelText(/generated speech audio player/i);
-    expect(audioEl).toHaveAttribute("src", "blob:odia-audio");
+    expect(await screen.findByText(/ମୋ ଟଙ୍କା କାହିଁକି ବନ୍ଦ ହେଲା/i)).toBeInTheDocument();
+    expect(screen.getByText(/ଆପଣଙ୍କ NPCI DBT/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /replay voice/i })).toBeInTheDocument();
   });
 
-  it("displays amber alert when TTS blocks sensitive PII", async () => {
-    const err = new Error("Bad Request");
-    err.parsedData = {
-      detail: "Please do not share IFSC codes here.",
-      pii_warning: {
-        detected: true,
-        types: ["IFSC"],
-        message: "Please do not share IFSC codes here.",
+  it("renders Benefit Maximizer card when checking combined benefits", async () => {
+    sendChatMessage.mockResolvedValue({
+      conversation_id: "conv-2",
+      channel: "TEXT",
+      reply_text: "You may qualify for ₹10,000/year in annual cash benefits.",
+      llm_provider: "gemini",
+      total_annual_benefit_inr: 10000,
+      potential_additional_inr: 0,
+      benefit_breakdown: [
+        {
+          scheme_slug: "pm-kisan",
+          scheme_name: "PM-KISAN",
+          status: "PRELIMINARY_ELIGIBLE",
+          annual_amount_inr: 6000,
+        },
+        {
+          scheme_slug: "odisha-cm-kisan",
+          scheme_name: "Odisha CM-KISAN",
+          status: "PRELIMINARY_ELIGIBLE",
+          annual_amount_inr: 4000,
+        },
+      ],
+      additional_eligible_supports: [{ scheme_name: "PMFBY" }],
+      pii_warning: { detected: false, types: [], message: null },
+      sources: [],
+    });
+
+    render(<VoiceAssistantPage />);
+    fireEvent.click(screen.getByRole("button", { name: /check my combined benefits/i }));
+
+    expect(await screen.findByText(/₹10,000\/yr/i)).toBeInTheDocument();
+    expect(screen.getByText(/PM-KISAN/i)).toBeInTheDocument();
+    expect(screen.getByText(/Odisha CM-KISAN/i)).toBeInTheDocument();
+  });
+
+  it("opens money-stoppage flags and renders Fix-It Action Card", async () => {
+    sendChatMessage.mockResolvedValue({
+      conversation_id: "conv-3",
+      channel: "TEXT",
+      reply_text: "Visit your bank branch to enable NPCI DBT seeding.",
+      llm_provider: "gemini",
+      troubleshooting_card: {
+        flag: "NPCI_DBT_INACTIVE",
+        title: "NPCI DBT Mapper Inactive",
+        reason: "Your bank account is not mapped with NPCI DBT.",
+        reason_od: "ବ୍ୟାଙ୍କ ଖାତାରେ NPCI DBT ମ୍ୟାପିଂ ସକ୍ରିୟ ନାହିଁ।",
+        where_to_visit: "Your Bank Branch",
+        documents_to_carry: ["Bank Passbook (carry physically)"],
+        official_source_url: "https://pmkisan.gov.in",
       },
-    };
-    synthesizeSpeech.mockRejectedValue(err);
-
-    render(<VoiceAssistantPage />);
-    fireEvent.click(screen.getByRole("tab", { name: /english/i }));
-    fireEvent.change(screen.getByLabelText(/text to convert to speech/i), {
-      target: { value: "My IFSC is SBIN0001234" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /generate & play voice/i }));
-
-    expect(await screen.findByText(/sensitive information blocked/i)).toBeInTheDocument();
-    expect(screen.getByText("IFSC")).toBeInTheDocument();
-    expect(screen.getByText(/please do not share ifsc codes here/i)).toBeInTheDocument();
-  });
-
-  it("transcribes uploaded audio file and renders provider badge + PII warning", async () => {
-    transcribeAudio.mockResolvedValue({
-      interaction_id: 7,
-      transcript: "My Aadhaar is [REDACTED_AADHAAR]",
-      language: "en",
-      provider: "groq-whisper",
-      duration_ms: 510,
-      pii_warning: {
-        detected: true,
-        types: ["AADHAAR"],
-        message: "Aadhaar was automatically masked.",
-      },
+      pii_warning: { detected: false, types: [], message: null },
+      sources: [],
+      benefit_breakdown: [],
+      additional_eligible_supports: [],
     });
 
     render(<VoiceAssistantPage />);
-    fireEvent.click(screen.getByRole("tab", { name: /english/i }));
+    fireEvent.click(screen.getByRole("button", { name: /why did my money stop/i }));
+    fireEvent.click(screen.getByRole("button", { name: /npci dbt mapper inactive/i }));
 
-    const fileInput = screen.getByLabelText(/upload audio file/i);
-    const audioFile = new File(["RIFFfake"], "question.wav", { type: "audio/wav" });
-    fireEvent.change(fileInput, { target: { files: [audioFile] } });
-
-    expect(await screen.findByText(/\[REDACTED_AADHAAR\]/i)).toBeInTheDocument();
-    expect(screen.getByText(/groq-whisper • 510ms/i)).toBeInTheDocument();
-    expect(screen.getByText("AADHAAR")).toBeInTheDocument();
+    expect(await screen.findByText(/fix-it action card/i)).toBeInTheDocument();
+    expect(screen.getByText(/your bank branch/i)).toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -346,3 +347,94 @@ class EligibilityEngineTests(APITestCase):
             res.data["outcome"],
             EligibilityAssessment.Outcome.OFFICIAL_VERIFICATION_REQUIRED,
         )
+
+class BenefitMaximizerTests(APITestCase):
+    def setUp(self):
+        call_command("seed_schemes")
+        call_command("seed_eligibility_rules")
+        User = get_user_model()
+        self.user = User.objects.create_user(
+            email="maximizer@example.com",
+            password="StrongPassword123!",
+            role="FARMER",
+        )
+        self.url = reverse("eligibility-maximize")
+
+    def test_requires_authentication(self):
+        response = self.client.post(self.url, {}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_small_marginal_farmer_gets_combined_10000_excluding_pmfby_cash(self):
+        FarmerProfile.objects.create(
+            user=self.user,
+            state="Odisha",
+            land_area_acres=Decimal("2.50"),
+            land_ownership="OWNER",
+            primary_crops="Paddy",
+            is_income_tax_payer=False,
+        )
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(
+            self.url,
+            {
+                "answers": {
+                    "is_indian_citizen": True,
+                    "has_excluded_category": False,
+                    "has_aadhaar_ekyc_and_land_records": True,
+                    "has_agristack_and_ekyc": True,
+                    "is_notified_crop_and_area": True,
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["total_annual_benefit_inr"], 10000)
+        self.assertEqual(response.data["eligible_cash_scheme_count"], 2)
+        self.assertEqual(len(response.data["additional_eligible_supports"]), 1)
+        self.assertEqual(response.data["additional_eligible_supports"][0]["scheme_slug"], "pmfby")
+
+    def test_landless_household_cm_kisan_track_returns_12500(self):
+        FarmerProfile.objects.create(
+            user=self.user,
+            state="Odisha",
+            land_area_acres=Decimal("0.00"),
+            land_ownership="LANDLESS",
+            is_income_tax_payer=False,
+        )
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(
+            self.url,
+            {
+                "answers": {
+                    "is_indian_citizen": True,
+                    "has_excluded_category": False,
+                    "has_aadhaar_ekyc_and_land_records": False,
+                    "depends_on_manual_agri_labor": True,
+                    "has_agristack_and_ekyc": True,
+                    "is_notified_crop_and_area": False,
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        # Landless farmer qualifies for CM-KISAN Landless track (₹12,500) and NOT PM-KISAN / PMFBY.
+        self.assertEqual(response.data["total_annual_benefit_inr"], 12500)
+        self.assertEqual(response.data["eligible_cash_scheme_count"], 1)
+    def test_rejects_non_dict_answers(self):
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(self.url, {"answers": ["invalid"]}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_empty_answers_reports_potential_additional_benefit(self):
+        FarmerProfile.objects.create(
+            user=self.user,
+            state="Odisha",
+            land_area_acres=Decimal("1.50"),
+            land_ownership="OWNER",
+            is_income_tax_payer=False,
+        )
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(self.url, {"answers": {}}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertGreater(response.data["potential_additional_inr"], 0)
+        self.assertTrue(len(response.data["missing_questions"]) > 0)

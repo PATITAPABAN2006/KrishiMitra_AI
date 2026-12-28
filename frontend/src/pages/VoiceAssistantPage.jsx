@@ -1,47 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  getVoiceHistory,
-  synthesizeSpeech,
-  transcribeAudio,
-} from "../services/voiceService";
+  base64ToAudioUrl,
+  getConversationDetail,
+  listConversations,
+  sendChatMessage,
+  sendVoiceTurn,
+} from "../services/assistantService";
 
 const LANGUAGES = [
-  {
-    code: "od",
-    label: "ଓଡ଼ିଆ",
-    subLabel: "Odia",
-    sample: "ନମସ୍କାର! ମୁଁ ସାର୍ଥକ। କୃଷିମିତ୍ର ଏଆଇରେ ଆପଣଙ୍କୁ ସ୍ୱାଗତ।",
-    placeholder: "ଏଠାରେ ଓଡ଼ିଆରେ ଲେଖନ୍ତୁ କିମ୍ବା ମାଇକ୍ ଦବାନ୍ତୁ...",
-    routeHint: "Cartesia Sarthak (Odia)",
-  },
-  {
-    code: "hi",
-    label: "हिन्दी",
-    subLabel: "Hindi",
-    sample: "नमस्कार किसान भाई! कृषिमित्र एआई में आपका स्वागत है।",
-    placeholder: "यहाँ हिन्दी में लिखें या माइक दबाएँ...",
-    routeHint: "edge-tts (Free Hindi)",
-  },
-  {
-    code: "en",
-    label: "English",
-    subLabel: "India",
-    sample: "Namaskar farmer! Welcome to KrishiMitra AI. How can I assist you today?",
-    placeholder: "Type here in English or tap the microphone...",
-    routeHint: "edge-tts (Free English)",
-  },
+  { code: "od", label: "ଓଡ଼ିଆ", subLabel: "Odia", placeholder: "ଓଡ଼ିଆରେ ପ୍ରଶ୍ନ ଲେଖନ୍ତୁ କିମ୍ବା ମାଇକ୍ ଦବାନ୍ତୁ..." },
+  { code: "hi", label: "हिन्दी", subLabel: "Hindi", placeholder: "हिन्दी में प्रश्न लिखें या माइक दबाएँ..." },
+  { code: "en", label: "English", subLabel: "India", placeholder: "Ask about schemes, eligibility, or stopped money..." },
 ];
 
-const WAVE_BARS = [24, 42, 68, 52, 86, 62, 95, 48, 76, 88, 58, 92, 64, 80, 44, 72, 56, 84, 38, 28];
+const STATUS_FLAGS = [
+  { flag: "NPCI_DBT_INACTIVE", label: "NPCI DBT Mapper Inactive" },
+  { flag: "E_KYC_PENDING", label: "e-KYC Pending" },
+  { flag: "LAND_SEEDING_NO", label: "Land Seeding: NO" },
+  { flag: "FTO_NOT_GENERATED", label: "FTO Not Generated" },
+  { flag: "NAME_MISMATCH", label: "Name Mismatch" },
+];
+
+const WAVE_BARS = [24, 48, 72, 56, 88, 64, 96, 50, 78, 86, 54, 90, 62, 74, 42, 68];
 
 const PROVIDER_BADGE = {
   cartesia: "border-amber-400/40 bg-amber-400/15 text-amber-200",
   "edge-tts": "border-sky-400/40 bg-sky-400/15 text-sky-200",
   "groq-whisper": "border-emerald-400/40 bg-emerald-400/15 text-emerald-200",
   mock: "border-white/20 bg-white/10 text-zinc-200",
-  "pii-guard": "border-rose-400/40 bg-rose-400/15 text-rose-200",
+  gemini: "border-teal-400/40 bg-teal-400/15 text-teal-200",
 };
+
+let tempMsgSeq = 0;
+function nextTempMsgId(prefix) {
+  tempMsgSeq += 1;
+  return `${prefix}-${tempMsgSeq}`;
+}
 
 function formatSeconds(totalSeconds) {
   const mins = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
@@ -62,119 +57,272 @@ function mimeToExtension(mimeType) {
   return "webm";
 }
 
+function FixItCard({ card, language }) {
+  if (!card) return null;
+  return (
+    <div
+      aria-label="Fix-It action card"
+      className="mt-3 rounded-2xl border border-amber-400/35 bg-amber-500/10 p-4 text-left text-xs text-amber-50 backdrop-blur-md"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-bold text-amber-200">Fix-It Action Card</span>
+        <span className="rounded-md border border-amber-300/30 bg-amber-400/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-100">
+          {card.flag}
+        </span>
+      </div>
+      <p className="mt-2 font-semibold text-white">{card.title}</p>
+      {language === "od" && card.reason_od ? (
+        <p className="mt-1.5 text-amber-200">{card.reason_od}</p>
+      ) : language === "hi" && card.reason_hi ? (
+        <p className="mt-1.5 text-amber-100/95">{card.reason_hi}</p>
+      ) : (
+        <p className="mt-1 text-amber-100/90">{card.reason}</p>
+      )}
+      <p className="mt-2 text-zinc-200">
+        <strong className="text-amber-200">Where to visit:</strong> {card.where_to_visit}
+      </p>
+      {card.documents_to_carry?.length > 0 && (
+        <div className="mt-2">
+          <strong className="text-amber-200">Documents to carry:</strong>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4 text-zinc-200">
+            {card.documents_to_carry.map((doc) => (
+              <li key={doc}>{doc}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {card.official_source_url && (
+        <a
+          href={card.official_source_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+          className="mt-2.5 inline-flex items-center gap-1 font-semibold text-amber-300 hover:underline"
+        >
+          Open Official Portal ↗
+        </a>
+      )}
+    </div>
+  );
+}
+
+function BenefitSummaryCard({ total, potential, breakdown, extraSupports }) {
+  if (total == null && (!breakdown || breakdown.length === 0)) return null;
+  return (
+    <div
+      aria-label="Benefit maximizer summary"
+      className="mt-3 rounded-2xl border border-emerald-400/35 bg-emerald-500/10 p-4 text-left text-xs text-emerald-50 backdrop-blur-md"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-bold uppercase tracking-wider text-emerald-200">
+          Combined Annual Cash Estimate
+        </span>
+        <span className="text-xl font-extrabold text-emerald-300">
+          ₹{Number(total || 0).toLocaleString("en-IN")}/yr
+        </span>
+      </div>
+      {potential > 0 && (
+        <p className="mt-1 text-emerald-100/80">
+          Up to <strong className="text-amber-200">₹{Number(potential).toLocaleString("en-IN")}</strong> more pending verification/missing details.
+        </p>
+      )}
+      <div className="mt-3 space-y-1.5">
+        {breakdown.map((row) => (
+          <div
+            key={row.scheme_slug}
+            className="flex items-center justify-between gap-2 rounded-lg bg-black/25 px-3 py-1.5"
+          >
+            <div className="min-w-0">
+              <span className="font-medium text-white">{row.scheme_name}</span>
+              <span className="ml-2 text-[10px] text-zinc-400">{row.status.replaceAll("_", " ")}</span>
+            </div>
+            <span className="shrink-0 font-semibold text-emerald-200">
+              {row.annual_amount_inr != null
+                ? `₹${Number(row.annual_amount_inr).toLocaleString("en-IN")}`
+                : "Insurance"}
+            </span>
+          </div>
+        ))}
+      </div>
+      {extraSupports?.length > 0 && (
+        <p className="mt-2 text-[11px] text-teal-200">
+          Also eligible (non-cash): {extraSupports.map((s) => s.scheme_name).join(", ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function VoiceAssistantPage() {
   const [language, setLanguage] = useState("od");
-  const [ttsText, setTtsText] = useState(LANGUAGES[0].sample);
-  const [transcript, setTranscript] = useState("");
-  const [sttMeta, setSttMeta] = useState(null);
-  const [ttsMeta, setTtsMeta] = useState(null);
-  const [audioUrl, setAudioUrl] = useState("");
-  const [history, setHistory] = useState([]);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [conversationId, setConversationId] = useState(null);
+  const [conversations, setConversations] = useState([]);
+  const [messages, setMessages] = useState([]);
+  const [inputText, setInputText] = useState("");
+  const [showFlags, setShowFlags] = useState(false);
 
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [isTranscribing, setIsTranscribing] = useState(false);
-  const [isSynthesizing, setIsSynthesizing] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [error, setError] = useState("");
-  const [piiWarning, setPiiWarning] = useState(null);
 
   const mediaRecorderRef = useRef(null);
   const streamRef = useRef(null);
   const chunksRef = useRef([]);
   const timerRef = useRef(null);
-  const audioUrlRef = useRef("");
   const audioElRef = useRef(null);
+  const createdUrlsRef = useRef([]);
+  const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
 
   const activeLang = LANGUAGES.find((item) => item.code === language) || LANGUAGES[0];
-  const isWaveActive = isRecording || isPlaying || isSynthesizing;
+  const isWaveActive = isRecording || isThinking || isSpeaking;
 
-  const refreshHistory = useCallback(async () => {
+  const loadConversations = useCallback(async () => {
     try {
-      const data = await getVoiceHistory();
-      setHistory(Array.isArray(data) ? data : []);
+      const data = await listConversations();
+      setConversations(Array.isArray(data) ? data : []);
     } catch {
-      // Keep UI functional even if history fails to load temporarily.
+      // Keep UI responsive if list refresh temporarily fails.
     }
   }, []);
 
   useEffect(() => {
     let active = true;
-    async function loadInitialHistory() {
+    const createdUrls = createdUrlsRef.current;
+
+    async function init() {
       try {
-        const data = await getVoiceHistory();
-        if (active && Array.isArray(data)) {
-          setHistory(data);
-        }
+        const data = await listConversations();
+        if (active && Array.isArray(data)) setConversations(data);
       } catch {
-        // Ignore transient initial load error.
+        // Ignore initial load hiccup.
       }
     }
-    loadInitialHistory();
+    init();
 
     return () => {
       active = false;
       if (timerRef.current) clearInterval(timerRef.current);
       if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current.getTracks().forEach((t) => t.stop());
       }
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
-      }
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
 
-  function updateAudioUrl(nextUrl) {
-    if (audioUrlRef.current) {
-      URL.revokeObjectURL(audioUrlRef.current);
-    }
-    audioUrlRef.current = nextUrl;
-    setAudioUrl(nextUrl);
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
+  }, [messages, isThinking]);
+
+  function registerAudioUrl(base64, contentType) {
+    const url = base64ToAudioUrl(base64, contentType);
+    if (url) createdUrlsRef.current.push(url);
+    return url;
   }
 
-  function handleLanguageSelect(nextCode) {
-    setLanguage(nextCode);
-    setError("");
-    const langObj = LANGUAGES.find((item) => item.code === nextCode);
-    if (langObj) {
-      setTtsText(langObj.sample);
+  function playAudioUrl(url) {
+    if (!url || !audioElRef.current) return;
+    audioElRef.current.src = url;
+    audioElRef.current.currentTime = 0;
+    audioElRef.current.play?.().catch(() => {});
+  }
+
+  function appendAssistantResult(userDisplayText, channel, data) {
+    if (data.conversation_id) {
+      setConversationId(data.conversation_id);
+    }
+    const audioUrl = registerAudioUrl(data.audio_base64, data.audio_content_type);
+
+    const userMsg = {
+      id: nextTempMsgId("u"),
+      role: "USER",
+      channel,
+      content: data.transcript || userDisplayText,
+      sttProvider: data.stt_provider,
+    };
+    const assistantMsg = {
+      id: nextTempMsgId("a"),
+      role: "ASSISTANT",
+      channel,
+      language: data.language || language,
+      content: data.reply_text,
+      llmProvider: data.llm_provider,
+      ttsProvider: data.tts_provider,
+      audioUrl,
+      audioError: data.audio_error,
+      piiWarning: data.pii_warning?.detected ? data.pii_warning : null,
+      totalAnnualBenefitInr: data.total_annual_benefit_inr,
+      potentialAdditionalInr: data.potential_additional_inr,
+      benefitBreakdown: data.benefit_breakdown || [],
+      extraSupports: data.additional_eligible_supports || [],
+      troubleshootingCard: data.troubleshooting_card,
+      sources: data.sources || [],
+    };
+    setMessages((prev) => [...prev, userMsg, assistantMsg]);
+
+    if (audioUrl) {
+      playAudioUrl(audioUrl);
     }
   }
 
-  async function processAudioBlob(blob, filename) {
+  async function handleSendText(textOverride, statusFlag = "") {
+    const text = (textOverride ?? inputText).trim();
+    if (!text || isThinking) return;
+
     setError("");
-    setPiiWarning(null);
-    setIsTranscribing(true);
+    if (!textOverride) setInputText("");
+    setShowFlags(false);
+    setIsThinking(true);
+
     try {
-      const data = await transcribeAudio(blob, language, filename);
-      setTranscript(data.transcript || "");
-      setSttMeta({
-        provider: data.provider,
-        language: data.language,
-        durationMs: data.duration_ms,
+      const data = await sendChatMessage({
+        message: text,
+        language,
+        conversationId,
+        autoSpeak,
+        statusFlag,
       });
-      if (data.pii_warning?.detected) {
-        setPiiWarning(data.pii_warning);
-      }
-      await refreshHistory();
+      appendAssistantResult(text, "TEXT", data);
+      await loadConversations();
     } catch (err) {
-      const detail =
-        err?.response?.data?.detail ||
-        err?.response?.data?.audio?.[0] ||
-        "Could not transcribe audio. Please check your connection and try again.";
-      setError(detail);
+      setError(
+        err?.response?.data?.detail || "Could not get a response. Please try again."
+      );
     } finally {
-      setIsTranscribing(false);
+      setIsThinking(false);
+    }
+  }
+
+  async function handleVoiceBlob(blob, filename) {
+    setError("");
+    setIsThinking(true);
+    try {
+      const data = await sendVoiceTurn({
+        audioBlob: blob,
+        language,
+        filename,
+        conversationId,
+      });
+      appendAssistantResult(data.transcript || "(Voice message)", "VOICE", data);
+      await loadConversations();
+    } catch (err) {
+      setError(
+        err?.response?.data?.detail ||
+          err?.response?.data?.audio?.[0] ||
+          "Could not process voice turn. Please try again."
+      );
+    } finally {
+      setIsThinking(false);
     }
   }
 
   async function startRecording() {
     setError("");
-    setPiiWarning(null);
-
     if (!navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === "undefined") {
-      setError("Microphone recording is not supported in this browser. Use Upload Audio instead.");
+      setError("Microphone recording is not supported in this browser. Use Upload Audio or type below.");
       return;
     }
 
@@ -182,26 +330,21 @@ export default function VoiceAssistantPage() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
-
       const mimeType = getPreferredMimeType();
       const recorder = mimeType
         ? new window.MediaRecorder(stream, { mimeType })
         : new window.MediaRecorder(stream);
 
       mediaRecorderRef.current = recorder;
-
       recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          chunksRef.current.push(event.data);
-        }
+        if (event.data?.size > 0) chunksRef.current.push(event.data);
       };
-
       recorder.onstop = async () => {
         if (timerRef.current) {
           clearInterval(timerRef.current);
           timerRef.current = null;
         }
-        stream.getTracks().forEach((track) => track.stop());
+        stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
 
         const actualType = recorder.mimeType || mimeType || "audio/webm";
@@ -209,20 +352,17 @@ export default function VoiceAssistantPage() {
         chunksRef.current = [];
         setIsRecording(false);
         setRecordingSeconds(0);
-
         if (blob.size > 0) {
-          await processAudioBlob(blob, `recording.${mimeToExtension(actualType)}`);
+          await handleVoiceBlob(blob, `turn.${mimeToExtension(actualType)}`);
         }
       };
 
       recorder.start();
       setIsRecording(true);
       setRecordingSeconds(0);
-      timerRef.current = setInterval(() => {
-        setRecordingSeconds((prev) => prev + 1);
-      }, 1000);
+      timerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
     } catch {
-      setError("Microphone access denied or unavailable. Allow mic permission or upload an audio file.");
+      setError("Microphone permission denied. Allow mic access or type/upload below.");
     }
   }
 
@@ -236,499 +376,450 @@ export default function VoiceAssistantPage() {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    await processAudioBlob(file, file.name);
+    await handleVoiceBlob(file, file.name);
   }
 
-  async function handleSynthesize(textOverride) {
-    const targetText = (textOverride ?? ttsText).trim();
-    if (!targetText) {
-      setError("Please enter or transcribe some text before generating speech.");
-      return;
-    }
-
+  async function handleSelectConversation(id) {
     setError("");
-    setPiiWarning(null);
-    setIsSynthesizing(true);
-
     try {
-      const result = await synthesizeSpeech(targetText, language);
-      updateAudioUrl(result.audioUrl);
-      setTtsMeta({
-        provider: result.provider,
-        language: result.language,
-        durationMs: result.durationMs,
-      });
-      await refreshHistory();
-
-      // Autoplay when browser allows; controls remain ready for replay.
-      if (audioElRef.current) {
-        audioElRef.current.currentTime = 0;
-        audioElRef.current.play?.().catch(() => {});
-      }
-    } catch (err) {
-      const parsed = err?.parsedData || err?.response?.data;
-      if (parsed?.pii_warning?.detected) {
-        setPiiWarning(parsed.pii_warning);
-        await refreshHistory();
-      } else {
-        setError(
-          parsed?.detail ||
-            parsed?.text?.[0] ||
-            "Could not synthesize speech. Please try again."
-        );
-      }
-    } finally {
-      setIsSynthesizing(false);
+      const detail = await getConversationDetail(id);
+      setConversationId(detail.id);
+      setLanguage(detail.language || language);
+      setMessages(
+        (detail.messages || []).map((m) => ({
+          id: m.id,
+          role: m.role,
+          channel: m.channel,
+          language: m.language || detail.language || language,
+          content: m.content,
+          llmProvider: m.metadata?.llm_provider,
+          totalAnnualBenefitInr: m.metadata?.total_annual_benefit_inr,
+          troubleshootingCard: m.metadata?.troubleshooting_card,
+          sources: m.metadata?.sources || [],
+          benefitBreakdown: [],
+          extraSupports: [],
+        }))
+      );
+    } catch {
+      setError("Could not load that conversation.");
     }
   }
 
-  const statusLabel = isRecording
-    ? `Listening • ${formatSeconds(recordingSeconds)}`
-    : isTranscribing
-      ? "Transcribing speech..."
-      : isSynthesizing
-        ? "Synthesizing voice..."
-        : isPlaying
-          ? "Speaking reply..."
-          : "Studio Ready";
+  function startNewChat() {
+    setConversationId(null);
+    setMessages([]);
+    setError("");
+  }
+
+  const statusText = isRecording
+    ? `Listening • ${formatSeconds(recordingSeconds)} (Tap to send)`
+    : isThinking
+      ? "Thinking & checking verified records..."
+      : isSpeaking
+        ? "Speaking reply..."
+        : "Hands-Free AI Ready";
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-emerald-400/15 bg-[#090D0B] p-5 text-zinc-100 shadow-2xl shadow-emerald-950/60 sm:p-8">
+    <div className="relative overflow-hidden rounded-3xl border border-emerald-400/15 bg-[#090D0B] text-zinc-100 shadow-2xl shadow-emerald-950/60">
+      {/* Hidden shared audio element for seamless automatic voice playback */}
+      <audio
+        ref={audioElRef}
+        onPlay={() => setIsSpeaking(true)}
+        onPause={() => setIsSpeaking(false)}
+        onEnded={() => setIsSpeaking(false)}
+        className="hidden"
+        aria-label="Assistant voice playback"
+      />
+
       {/* Ambient Obsidian Aura */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-28 -left-24 h-80 w-80 rounded-full bg-emerald-500/20 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-24 top-1/3 h-80 w-80 rounded-full bg-teal-500/15 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-0 left-1/3 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl"
-      />
+      <div aria-hidden="true" className="pointer-events-none absolute -top-24 -left-24 h-80 w-80 rounded-full bg-emerald-500/20 blur-3xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute -right-24 top-1/3 h-80 w-80 rounded-full bg-teal-500/15 blur-3xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute bottom-0 left-1/3 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl" />
 
-      <div className="relative z-10 space-y-6">
-        {/* Top Studio Header */}
-        <div className="flex flex-col gap-4 border-b border-white/10 pb-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isRecording
-                    ? "animate-pulse bg-rose-400"
-                    : isWaveActive
-                      ? "animate-pulse bg-amber-300"
-                      : "bg-emerald-400"
-                }`}
-              />
-              <span>{statusLabel}</span>
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Voice Assistant Studio
-            </h1>
-            <p className="mt-1 max-w-2xl text-sm text-zinc-400">
-              Speak naturally in <span className="text-emerald-300">Odia</span>,{" "}
-              <span className="text-sky-300">Hindi</span>, or{" "}
-              <span className="text-sky-300">English</span>. Active route:{" "}
-              <span className="font-medium text-zinc-200">{activeLang.routeHint}</span>
-            </p>
-          </div>
-
-          {/* Animated Language Selector */}
-          <div
-            role="tablist"
-            aria-label="Select voice language"
-            className="inline-flex rounded-2xl border border-white/10 bg-white/[0.04] p-1 backdrop-blur-xl"
+      <div className="relative z-10 grid lg:grid-cols-[240px_1fr]">
+        {/* Left Conversations Sidebar */}
+        <aside className="hidden border-r border-white/10 bg-black/25 p-4 backdrop-blur-xl lg:flex lg:flex-col">
+          <button
+            type="button"
+            onClick={startNewChat}
+            className="w-full cursor-pointer rounded-xl border border-emerald-400/35 bg-emerald-400/15 px-3 py-2 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-400/25"
           >
-            {LANGUAGES.map((item) => {
-              const selected = item.code === language;
-              return (
+            + New Chat
+          </button>
+          <p className="mt-5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+            Recent Chats
+          </p>
+          <div className="mt-2 flex-1 space-y-1.5 overflow-y-auto">
+            {conversations.length === 0 ? (
+              <p className="text-xs text-zinc-500">No conversations yet.</p>
+            ) : (
+              conversations.slice(0, 12).map((c) => (
                 <button
-                  key={item.code}
+                  key={c.id}
                   type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => handleLanguageSelect(item.code)}
-                  className={`relative cursor-pointer rounded-xl px-4 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                    selected ? "text-emerald-950" : "text-zinc-300 hover:text-white"
+                  onClick={() => handleSelectConversation(c.id)}
+                  className={`w-full cursor-pointer truncate rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                    c.id === conversationId
+                      ? "bg-white/15 font-medium text-white"
+                      : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
                   }`}
                 >
-                  {selected && (
-                    <motion.span
-                      layoutId="voiceLangPill"
-                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                      className="absolute inset-0 rounded-xl bg-gradient-to-br from-emerald-300 to-teal-300 shadow-lg shadow-emerald-500/25"
-                    />
-                  )}
-                  <span className="relative z-10 flex items-center gap-1.5">
-                    <span>{item.label}</span>
-                    <span className={`text-[11px] ${selected ? "text-emerald-950/75" : "text-zinc-500"}`}>
-                      {item.subLabel}
-                    </span>
-                  </span>
+                  {c.title}
                 </button>
-              );
-            })}
+              ))
+            )}
           </div>
-        </div>
+        </aside>
 
-        {/* Zero-PII Privacy Strip */}
-        <div className="flex items-center gap-2.5 rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-2.5 text-xs text-amber-100/90 backdrop-blur-md">
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            className="h-4 w-4 shrink-0 text-amber-300"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9.5 12.5l1.8 1.8 3.5-3.8" />
-          </svg>
-          <span>
-            <strong>Zero-PII Protection:</strong> Never share Aadhaar numbers, bank accounts, IFSC codes, or OTPs. Audio is processed in memory and never stored.
-          </span>
-        </div>
-
-        {/* Animated Alerts */}
-        <AnimatePresence>
-          {piiWarning && (
-            <motion.div
-              key="pii-alert"
-              role="alert"
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="rounded-2xl border border-amber-400/40 bg-amber-500/15 p-4 text-sm text-amber-100 backdrop-blur-xl"
-            >
-              <div className="flex flex-wrap items-center gap-2 font-semibold text-amber-200">
-                <span>Sensitive Information Blocked</span>
-                {piiWarning.types?.map((type) => (
-                  <span
-                    key={type}
-                    className="rounded-md border border-amber-300/30 bg-amber-400/20 px-2 py-0.5 text-[11px] uppercase tracking-wider"
-                  >
-                    {type}
-                  </span>
-                ))}
+        {/* Main Obsidian AI Stage */}
+        <div className="flex min-h-[76vh] flex-col p-4 sm:p-6">
+          {/* Header */}
+          <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-[11px] font-medium text-emerald-200">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    isRecording ? "animate-pulse bg-rose-400" : isWaveActive ? "animate-pulse bg-amber-300" : "bg-emerald-400"
+                  }`}
+                />
+                <span>{statusText}</span>
               </div>
-              <p className="mt-1 text-amber-100/90">{piiWarning.message}</p>
-            </motion.div>
-          )}
+              <h1 className="mt-2 text-xl font-bold text-white sm:text-2xl">
+                KrishiMitra AI Assistant
+              </h1>
+            </div>
 
-          {error && (
-            <motion.div
-              key="error-alert"
-              role="alert"
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="rounded-2xl border border-rose-400/35 bg-rose-500/15 p-4 text-sm text-rose-100 backdrop-blur-xl"
-            >
-              {error}
-            </motion.div>
-          )}
-        </AnimatePresence>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="tablist"
+                aria-label="Assistant language"
+                className="inline-flex rounded-xl border border-white/10 bg-white/[0.04] p-1"
+              >
+                {LANGUAGES.map((item) => {
+                  const selected = item.code === language;
+                  return (
+                    <button
+                      key={item.code}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setLanguage(item.code)}
+                      className={`relative cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                        selected ? "text-emerald-950" : "text-zinc-300 hover:text-white"
+                      }`}
+                    >
+                      {selected && (
+                        <motion.span
+                          layoutId="assistantLangPill"
+                          transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 rounded-lg bg-gradient-to-br from-emerald-300 to-teal-300"
+                        />
+                      )}
+                      <span className="relative z-10">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-        {/* Center Obsidian Microphone Orb + Waveform */}
-        <section
-          aria-label="Voice recorder"
-          className="flex flex-col items-center justify-center rounded-3xl border border-white/10 bg-white/[0.03] px-6 py-8 backdrop-blur-xl"
-        >
-          <div className="relative flex h-36 w-36 items-center justify-center">
-            <AnimatePresence>
-              {(isRecording || isPlaying) && (
-                <>
-                  <motion.span
-                    key="ring-1"
-                    initial={{ scale: 0.9, opacity: 0.55 }}
-                    animate={{ scale: 1.55, opacity: 0 }}
-                    transition={{ duration: 1.8, repeat: Infinity, ease: "easeOut" }}
-                    className={`absolute inset-0 rounded-full border ${
-                      isRecording ? "border-rose-400/60" : "border-emerald-400/60"
-                    }`}
-                  />
-                  <motion.span
-                    key="ring-2"
-                    initial={{ scale: 0.9, opacity: 0.45 }}
-                    animate={{ scale: 1.8, opacity: 0 }}
-                    transition={{ duration: 1.8, repeat: Infinity, ease: "easeOut", delay: 0.6 }}
-                    className={`absolute inset-0 rounded-full border ${
-                      isRecording ? "border-rose-400/40" : "border-teal-300/40"
-                    }`}
-                  />
-                </>
-              )}
-            </AnimatePresence>
-
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.94 }}
-              disabled={isTranscribing}
-              onClick={isRecording ? stopRecording : startRecording}
-              aria-label={isRecording ? "Stop recording" : "Start recording"}
-              className={`relative z-10 flex h-24 w-24 cursor-pointer items-center justify-center rounded-full border shadow-2xl transition focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-400/50 disabled:cursor-not-allowed disabled:opacity-60 ${
-                isRecording
-                  ? "border-rose-300/60 bg-gradient-to-br from-rose-500 to-amber-500 text-white shadow-rose-600/40"
-                  : "border-emerald-300/40 bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-600 text-emerald-950 shadow-emerald-500/35"
-              }`}
-            >
-              {isRecording ? (
-                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-9 w-9" fill="currentColor">
-                  <rect x="6" y="6" width="12" height="12" rx="2.5" />
-                </svg>
-              ) : (
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  className="h-10 w-10"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                  <line x1="12" x2="12" y1="19" y2="22" />
-                </svg>
-              )}
-            </motion.button>
-          </div>
-
-          {/* Animated Soundwave Bars */}
-          <div aria-hidden="true" className="mt-4 flex h-10 items-center justify-center gap-1">
-            {WAVE_BARS.map((peak, idx) => (
-              <motion.span
-                key={idx}
-                animate={
-                  isWaveActive
-                    ? {
-                        height: ["20%", `${peak}%`, "28%"],
-                      }
-                    : { height: "20%" }
-                }
-                transition={
-                  isWaveActive
-                    ? {
-                        duration: 0.75 + (idx % 4) * 0.14,
-                        repeat: Infinity,
-                        repeatType: "mirror",
-                        ease: "easeInOut",
-                        delay: idx * 0.03,
-                      }
-                    : { duration: 0.3 }
-                }
-                className={`w-1 rounded-full ${
-                  isRecording
-                    ? "bg-gradient-to-t from-rose-500 to-amber-300"
-                    : "bg-gradient-to-t from-emerald-500/80 to-teal-200"
+              <button
+                type="button"
+                aria-pressed={autoSpeak}
+                onClick={() => setAutoSpeak((prev) => !prev)}
+                className={`cursor-pointer rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                  autoSpeak
+                    ? "border-amber-400/40 bg-amber-400/15 text-amber-200"
+                    : "border-white/15 bg-white/5 text-zinc-400"
                 }`}
-              />
-            ))}
+              >
+                Auto-Speak: {autoSpeak ? "ON" : "OFF"}
+              </button>
+            </div>
           </div>
 
-          <p className="mt-3 text-sm font-medium text-zinc-200">
-            {isRecording
-              ? `Recording in ${activeLang.subLabel}... Tap to stop (${formatSeconds(recordingSeconds)})`
-              : isTranscribing
-                ? "Listening & transcribing..."
-                : `Tap the orb to speak in ${activeLang.label} (${activeLang.subLabel})`}
+          {/* Privacy Strip */}
+          <p className="mt-2.5 text-[11px] text-amber-200/85">
+            🛡️ <strong>Zero-PII Guard:</strong> Never share Aadhaar, bank account, IFSC, or OTP. Answers are preliminary guidance grounded in verified records.
           </p>
 
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+          {/* Error Banner */}
+          <AnimatePresence>
+            {error && (
+              <motion.div
+                role="alert"
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="mt-3 rounded-xl border border-rose-400/40 bg-rose-500/15 px-4 py-2.5 text-xs text-rose-100"
+              >
+                {error}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Messages Feed */}
+          <div className="mt-4 flex-1 space-y-4 overflow-y-auto pr-1">
+            {messages.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.94 }}
+                  disabled={isThinking}
+                  onClick={isRecording ? stopRecording : startRecording}
+                  aria-label={isRecording ? "Stop and send voice" : "Start talking"}
+                  className={`relative flex h-24 w-24 cursor-pointer items-center justify-center rounded-full border shadow-2xl transition ${
+                    isRecording
+                      ? "border-rose-300/60 bg-gradient-to-br from-rose-500 to-amber-500 text-white shadow-rose-600/40"
+                      : "border-emerald-300/40 bg-gradient-to-br from-emerald-400 via-emerald-500 to-teal-600 text-emerald-950 shadow-emerald-500/35"
+                  }`}
+                >
+                  {isRecording ? (
+                    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-9 w-9" fill="currentColor">
+                      <rect x="6" y="6" width="12" height="12" rx="2.5" />
+                    </svg>
+                  ) : (
+                    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-10 w-10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                      <line x1="12" x2="12" y1="19" y2="22" />
+                    </svg>
+                  )}
+                </motion.button>
+
+                <div aria-hidden="true" className="mt-4 flex h-8 items-center justify-center gap-1">
+                  {WAVE_BARS.map((peak, idx) => (
+                    <motion.span
+                      key={idx}
+                      animate={isWaveActive ? { height: ["20%", `${peak}%`, "25%"] } : { height: "20%" }}
+                      transition={
+                        isWaveActive
+                          ? { duration: 0.7 + (idx % 4) * 0.14, repeat: Infinity, repeatType: "mirror", delay: idx * 0.03 }
+                          : { duration: 0.3 }
+                      }
+                      className={`w-1 rounded-full ${isRecording ? "bg-rose-400" : "bg-emerald-400/80"}`}
+                    />
+                  ))}
+                </div>
+
+                <h2 className="mt-3 text-lg font-semibold text-white">
+                  {isRecording ? `Listening in ${activeLang.subLabel}... Tap again to send` : "Tap the orb & speak — I'll answer out loud"}
+                </h2>
+                <p className="mt-1 max-w-md text-xs text-zinc-400">
+                  Or type below and switch seamlessly between voice and chat without losing context.
+                </p>
+              </div>
+            ) : (
+              messages.map((msg) => (
+                <motion.div
+                  key={msg.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className={`flex ${msg.role === "USER" ? "justify-end" : "justify-start"}`}
+                >
+                  <div
+                    className={`max-w-[90%] rounded-2xl border px-4 py-3 text-sm sm:max-w-[80%] ${
+                      msg.role === "USER"
+                        ? "border-emerald-400/30 bg-emerald-500/20 text-emerald-50"
+                        : msg.piiWarning
+                          ? "border-amber-400/40 bg-amber-500/15 text-amber-100"
+                          : "border-white/10 bg-white/[0.05] text-zinc-100 backdrop-blur-xl"
+                    }`}
+                  >
+                    <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-400">
+                      <span>{msg.role === "USER" ? (msg.channel === "VOICE" ? "You (Voice)" : "You") : "KrishiMitra AI"}</span>
+                      {msg.sttProvider && (
+                        <span className={`rounded border px-1.5 py-0.5 ${PROVIDER_BADGE[msg.sttProvider] || PROVIDER_BADGE.mock}`}>
+                          {msg.sttProvider}
+                        </span>
+                      )}
+                      {msg.llmProvider && (
+                        <span className={`rounded border px-1.5 py-0.5 ${PROVIDER_BADGE[msg.llmProvider] || PROVIDER_BADGE.mock}`}>
+                          {msg.llmProvider}
+                        </span>
+                      )}
+                      {msg.ttsProvider && (
+                        <span className={`rounded border px-1.5 py-0.5 ${PROVIDER_BADGE[msg.ttsProvider] || PROVIDER_BADGE.mock}`}>
+                          🔊 {msg.ttsProvider}
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+
+                    {msg.audioUrl && (
+                      <button
+                        type="button"
+                        onClick={() => playAudioUrl(msg.audioUrl)}
+                        className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:bg-white/20"
+                      >
+                        🔊 Replay Voice
+                      </button>
+                    )}
+
+                    {msg.audioError && (
+                      <p className="mt-1.5 text-[11px] text-amber-300/90">Voice playback unavailable right now — text answer shown above.</p>
+                    )}
+
+                    <BenefitSummaryCard
+                      total={msg.totalAnnualBenefitInr}
+                      potential={msg.potentialAdditionalInr}
+                      breakdown={msg.benefitBreakdown}
+                      extraSupports={msg.extraSupports}
+                    />
+
+                    <FixItCard
+                      card={msg.troubleshootingCard}
+                      language={msg.language || language}
+                    />
+
+                    {msg.sources?.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {msg.sources.map((src, idx) => (
+                          <a
+                            key={`${src.title}-${idx}`}
+                            href={src.official_source_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            referrerPolicy="no-referrer"
+                            className="rounded-md border border-white/10 bg-black/30 px-2 py-0.5 text-[10px] text-teal-200 hover:bg-white/10"
+                          >
+                            {src.title} ↗
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              ))
+            )}
+
+            {isThinking && (
+              <div className="flex justify-start">
+                <div className="rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-2.5 text-xs text-emerald-200">
+                  Checking verified schemes &amp; preparing reply...
+                </div>
+              </div>
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+
+          {/* Quick Actions */}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={isThinking}
+              onClick={() => handleSendText(
+                language === "od"
+                  ? "ମୁଁ କେଉଁ ସବୁ ଯୋଜନା ପାଇଁ ଯୋଗ୍ୟ ଏବଂ ମୋଟ କେତେ ଟଙ୍କା ମିଳିବ?"
+                  : language === "hi"
+                    ? "मैं किन योजनाओं के लिए पात्र हूँ और कुल कितना लाभ मिलेगा?"
+                    : "Which schemes am I eligible for and how much total annual benefit can I get?"
+              )}
+              className="cursor-pointer rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-400/20 disabled:opacity-50"
+            >
+              💰 Check My Combined Benefits
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFlags((prev) => !prev)}
+              className="cursor-pointer rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-medium text-amber-200 transition hover:bg-amber-400/20"
+            >
+              ⚠️ Why did my money stop? / ମୋ ଟଙ୍କା କାହିଁକି ବନ୍ଦ ହେଲା?
+            </button>
+          </div>
+
+          <AnimatePresence>
+            {showFlags && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="mt-2 flex flex-wrap gap-1.5 overflow-hidden"
+              >
+                {STATUS_FLAGS.map((item) => (
+                  <button
+                    key={item.flag}
+                    type="button"
+                    onClick={() => handleSendText(
+                      language === "od" ? `ମୋ ଟଙ୍କା କାହିଁକି ବନ୍ଦ ହେଲା? (${item.label})` : `Why did my money stop? ${item.label}`,
+                      item.flag
+                    )}
+                    className="cursor-pointer rounded-lg border border-amber-300/25 bg-black/40 px-2.5 py-1 text-[11px] text-amber-100 hover:bg-amber-400/20"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Bottom Unified Mic + Text Input Composer */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendText();
+            }}
+            className="mt-3 flex items-center gap-2 rounded-2xl border border-white/15 bg-black/40 p-2 backdrop-blur-xl"
+          >
             <input
               ref={fileInputRef}
               type="file"
               accept=".webm,.wav,.mp3,.ogg,.m4a,.mp4,audio/*"
               onChange={handleFileUpload}
-              aria-label="Upload audio file"
+              aria-label="Upload audio question"
               className="hidden"
             />
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isTranscribing || isRecording}
-              className="cursor-pointer rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.12] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={isThinking}
+              onClick={isRecording ? stopRecording : startRecording}
+              aria-label={isRecording ? "Stop and send recording" : "Speak question"}
+              className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl transition disabled:opacity-50 ${
+                isRecording
+                  ? "animate-pulse bg-rose-500 text-white"
+                  : "bg-gradient-to-br from-emerald-400 to-teal-300 text-emerald-950"
+              }`}
             >
-              Upload Audio (.wav / .mp3 / .webm)
-            </button>
-          </div>
-        </section>
-
-        {/* Glass Panels: STT Transcript + TTS Studio */}
-        <div className="grid gap-5 lg:grid-cols-2">
-          {/* Transcript Card */}
-          <motion.section
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
-            aria-label="Speech transcript"
-            className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-xl"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-emerald-300">
-                1. Transcript (Speech → Text)
-              </h2>
-              {sttMeta && (
-                <span
-                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                    PROVIDER_BADGE[sttMeta.provider] || PROVIDER_BADGE.mock
-                  }`}
-                >
-                  {sttMeta.provider}
-                  {sttMeta.durationMs != null ? ` • ${sttMeta.durationMs}ms` : ""}
-                </span>
-              )}
-            </div>
-
-            <div className="mt-3 flex-1 rounded-xl border border-white/10 bg-black/30 p-4 text-sm leading-relaxed text-zinc-100">
-              {transcript ? (
-                <p>{transcript}</p>
+              {isRecording ? (
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
               ) : (
-                <p className="text-zinc-500">
-                  Your spoken words or uploaded audio transcript will appear here.
-                </p>
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                </svg>
               )}
-            </div>
+            </button>
 
-            <div className="mt-3 flex justify-end">
-              <button
-                type="button"
-                disabled={!transcript || isSynthesizing}
-                onClick={() => {
-                  setTtsText(transcript);
-                  handleSynthesize(transcript);
-                }}
-                className="cursor-pointer rounded-xl border border-emerald-400/30 bg-emerald-400/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-400/25 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Speak This Back →
-              </button>
-            </div>
-          </motion.section>
-
-          {/* TTS Playback Card */}
-          <motion.section
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, delay: 0.08 }}
-            aria-label="Text to speech synthesizer"
-            className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-xl"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-amber-200">
-                2. Voice Reply (Text → Speech)
-              </h2>
-              {ttsMeta && (
-                <span
-                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
-                    PROVIDER_BADGE[ttsMeta.provider] || PROVIDER_BADGE.mock
-                  }`}
-                >
-                  {ttsMeta.provider}
-                  {ttsMeta.durationMs != null ? ` • ${ttsMeta.durationMs}ms` : ""}
-                </span>
-              )}
-            </div>
-
-            <textarea
-              value={ttsText}
-              onChange={(e) => setTtsText(e.target.value)}
-              maxLength={1000}
-              rows={4}
+            <input
+              type="text"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
               placeholder={activeLang.placeholder}
-              aria-label="Text to convert to speech"
-              className="mt-3 w-full resize-none rounded-xl border border-white/10 bg-black/30 p-3.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-400/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/20"
+              aria-label="Type your message"
+              className="min-w-0 flex-1 bg-transparent px-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none"
             />
-
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
-              <button
-                type="button"
-                onClick={() => setTtsText(activeLang.sample)}
-                className="cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-zinc-300 transition hover:bg-white/10"
-              >
-                Load {activeLang.subLabel} Sample
-              </button>
-              <span>{ttsText.length} / 1000 chars</span>
-            </div>
 
             <button
               type="button"
-              disabled={isSynthesizing || !ttsText.trim()}
-              onClick={() => handleSynthesize()}
-              className="mt-3 w-full cursor-pointer rounded-xl bg-gradient-to-r from-emerald-400 to-teal-300 px-4 py-2.5 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-500/20 transition hover:brightness-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={isThinking || isRecording}
+              onClick={() => fileInputRef.current?.click()}
+              title="Upload audio file"
+              className="cursor-pointer rounded-xl border border-white/10 bg-white/5 px-2.5 py-2 text-xs text-zinc-300 hover:bg-white/10 disabled:opacity-40"
             >
-              {isSynthesizing ? "Generating Voice..." : "Generate & Play Voice"}
+              📎
             </button>
 
-            <div className="mt-3">
-              <audio
-                ref={audioElRef}
-                controls
-                src={audioUrl || undefined}
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                onEnded={() => setIsPlaying(false)}
-                className={`w-full rounded-lg ${audioUrl ? "opacity-100" : "opacity-40"}`}
-                aria-label="Generated speech audio player"
-              />
-            </div>
-          </motion.section>
+            <button
+              type="submit"
+              disabled={isThinking || !inputText.trim()}
+              className="cursor-pointer rounded-xl bg-emerald-400 px-4 py-2 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Send
+            </button>
+          </form>
         </div>
-
-        {/* Recent Voice Activity */}
-        <section
-          aria-label="Recent voice activity"
-          className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-xl"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-white">Recent Voice Activity</h2>
-            <span className="text-xs text-zinc-500">Latest {history.length} interactions</span>
-          </div>
-
-          {history.length === 0 ? (
-            <p className="mt-3 text-sm text-zinc-500">
-              No voice interactions yet. Tap the orb or click Generate &amp; Play Voice to start.
-            </p>
-          ) : (
-            <ul className="mt-3 divide-y divide-white/5">
-              {history.slice(0, 6).map((item) => (
-                <li key={item.id} className="flex flex-col gap-1.5 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200">
-                        {item.direction}
-                      </span>
-                      <span className="text-xs font-medium uppercase text-zinc-400">
-                        {item.language}
-                      </span>
-                      <span
-                        className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${
-                          PROVIDER_BADGE[item.provider] || PROVIDER_BADGE.mock
-                        }`}
-                      >
-                        {item.provider}
-                      </span>
-                      {item.pii_detected && (
-                        <span className="rounded-md border border-amber-400/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
-                          PII Masked
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 truncate text-sm text-zinc-200">
-                      {item.sanitized_text || item.error_message || "—"}
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-xs text-zinc-500">
-                    {item.duration_ms != null ? `${item.duration_ms} ms` : ""}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
       </div>
     </div>
   );

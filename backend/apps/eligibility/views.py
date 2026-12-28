@@ -10,6 +10,7 @@ from apps.schemes.models import Scheme
 from .models import EligibilityAssessment, SchemeEligibilityRule
 from .serializers import EligibilityAssessmentSerializer, EligibilityCheckSerializer
 from .services import _to_json_safe, build_applicant_context, evaluate_scheme_eligibility
+from .benefit_maximizer import calculate_benefit_maximization
 
 FIELD_CHOICES = {
     "land_ownership": [choice[0] for choice in FarmerProfile.OWNERSHIP_CHOICES],
@@ -118,3 +119,24 @@ class EligibilityHistoryView(generics.ListAPIView):
             queryset = queryset.filter(scheme__slug=scheme_slug)
 
         return queryset
+
+class BenefitMaximizerView(APIView):
+    """POST /api/v1/eligibility/maximize/ — Evaluate all published schemes in one pass."""
+
+    permission_classes = [permissions.IsAuthenticated, IsFarmerRole]
+
+    def post(self, request):
+        answers = request.data.get("answers", {})
+        if not isinstance(answers, dict):
+            return Response(
+                {"detail": "'answers' must be a JSON object."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        farmer_profile = FarmerProfile.objects.filter(user=request.user).first()
+        summary = calculate_benefit_maximization(
+            user=request.user,
+            farmer_profile=farmer_profile,
+            answers=answers,
+        )
+        return Response(summary, status=status.HTTP_200_OK)
