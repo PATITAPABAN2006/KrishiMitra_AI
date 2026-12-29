@@ -1,3 +1,4 @@
+import logging
 import os
 
 from google import genai
@@ -5,15 +6,24 @@ from google.genai import types
 
 from .base import LLMProvider, LLMProviderError, LLMResponse
 
+logger = logging.getLogger(__name__)
+
+_FALLBACK_MODELS = (
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+)
+
 
 class GeminiLLMProvider(LLMProvider):
-    """Google Gemini Flash adapter using the modern google-genai SDK."""
+    """Resilient Google Gemini Flash adapter using the modern google-genai SDK."""
 
     provider_name = "gemini"
 
     def __init__(self) -> None:
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+        primary = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash").strip()
+        self.models = list(dict.fromkeys([primary, *_FALLBACK_MODELS]))
 
     def generate_reply(
         self,
@@ -50,24 +60,35 @@ class GeminiLLMProvider(LLMProvider):
             )
         )
 
-        try:
-            client = genai.Client(api_key=self.api_key)
-            response = client.models.generate_content(
-                model=self.model,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    temperature=0.3,
-                    max_output_tokens=300,
-                ),
-            )
-            reply_text = (response.text or "").strip()
-        except Exception as exc:
-            raise LLMProviderError(
-                "Could not generate AI response from Gemini. Please try again."
-            ) from exc
+        client = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(timeout=20000),
+        )
+        last_exc: Exception | None = None
 
-        if not reply_text:
-            raise LLMProviderError("Gemini returned an empty response.")
+        for model_name in self.models:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        temperature=0.3,
+                        max_output_tokens=600,
+                    ),
+                )
+                reply_text = (response.text or "").strip()
+                if reply_text:
+                    return LLMResponse(
+                        text=reply_text,
+                        provider=self.provider_name,
+                        model=model_name,
+                    )
+                last_exc = LLMProviderError(f"Empty response from {model_name}.")
+            except Exception as exc:
+                last_exc = exc
+                logger.warning("Gemini LLM attempt failed on model=%s: %s", model_name, exc)
 
-        return LLMResponse(text=reply_text, provider=self.provider_name, model=self.model)
+        raise LLMProviderError(
+            "Could not generate AI response from Gemini. Please try again."
+        ) from last_exc

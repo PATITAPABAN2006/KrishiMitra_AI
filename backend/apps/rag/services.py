@@ -131,8 +131,16 @@ def hybrid_search_knowledge(query: str, top_k: int = 4, category: str | None = N
         for c in chunks
     ]
 
-    bm25_order = sorted(range(len(chunks)), key=lambda i: lexical[i], reverse=True)
-    dense_order = sorted(range(len(chunks)), key=lambda i: dense[i], reverse=True)
+    bm25_order = sorted(
+        (i for i in range(len(chunks)) if lexical[i] > 0),
+        key=lambda i: lexical[i],
+        reverse=True,
+    )
+    dense_order = sorted(
+        (i for i in range(len(chunks)) if dense[i] > 0),
+        key=lambda i: dense[i],
+        reverse=True,
+    )
     fused = reciprocal_rank_fusion(bm25_order, dense_order)
 
     best_indices = sorted(fused.keys(), key=lambda i: fused[i], reverse=True)[:top_k]
