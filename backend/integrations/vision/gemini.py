@@ -1,10 +1,14 @@
 import json
+import logging
 import os
+import re
 
 from google import genai
 from google.genai import types
 
 from .base import RoRExtractionResult, VisionDocumentProvider, VisionProviderError
+
+logger = logging.getLogger(__name__)
 
 _ROR_PROMPT = (
     "You are auditing an Indian agricultural land record (RoR / Patta / Khatiyan) image. "
@@ -17,15 +21,42 @@ _ROR_PROMPT = (
     "Use empty string for any field not clearly visible."
 )
 
+_FALLBACK_MODELS = (
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+)
+
+
+def _parse_json_object(raw_text: str) -> dict:
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+        if not match:
+            raise
+        data = json.loads(match.group(0))
+    return data if isinstance(data, dict) else {}
+
 
 class GeminiVisionProvider(VisionDocumentProvider):
-    """Gemini Vision RoR extractor using in-memory bytes via google-genai."""
+    """Resilient Gemini Vision RoR extractor using in-memory bytes via google-genai."""
 
     provider_name = "gemini"
 
     def __init__(self) -> None:
         self.api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+        primary = (
+            os.getenv("GEMINI_VISION_MODEL")
+            or os.getenv("GEMINI_MODEL")
+            or "gemini-3.5-flash"
+        ).strip()
+        # Preserve order while deduplicating fallback candidates
+        self.models = list(dict.fromkeys([primary, *_FALLBACK_MODELS]))
 
     def extract_ror_fields(self, *, image_bytes: bytes, mime_type: str) -> RoRExtractionResult:
         if not self.api_key:
@@ -33,35 +64,44 @@ class GeminiVisionProvider(VisionDocumentProvider):
                 "GEMINI_API_KEY is missing in backend/.env. Set VISION_PROVIDER=mock for offline testing."
             )
 
-        try:
-            client = genai.Client(api_key=self.api_key)
-            response = client.models.generate_content(
-                model=self.model,
-                contents=[
-                    types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-                    types.Part.from_text(text=_ROR_PROMPT),
-                ],
-                config=types.GenerateContentConfig(
-                    temperature=0.0,
-                    max_output_tokens=300,
-                    response_mime_type="application/json",
-                ),
-            )
-            raw_json = (response.text or "").strip()
-            parsed = json.loads(raw_json)
-        except Exception as exc:
-            raise VisionProviderError(
-                "Could not audit this RoR image with Gemini Vision. Try a clearer photo."
-            ) from exc
-
-        return RoRExtractionResult(
-            owner_name=str(parsed.get("owner_name") or "").strip()[:150],
-            khata_no=str(parsed.get("khata_no") or "").strip()[:80],
-            plot_no=str(parsed.get("plot_no") or "").strip()[:80],
-            area_acres=str(parsed.get("area_acres") or "").strip()[:32],
-            district=str(parsed.get("district") or "").strip()[:100],
-            village=str(parsed.get("village") or "").strip()[:120],
-            document_looks_like_sensitive_id=bool(parsed.get("document_looks_like_sensitive_id", False)),
-            provider=self.provider_name,
-            model=self.model,
+        client = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(timeout=20000),
         )
+        last_exc: Exception | None = None
+
+        for model_name in self.models:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=[
+                        types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                        types.Part.from_text(text=_ROR_PROMPT),
+                    ],
+                    config=types.GenerateContentConfig(
+                        temperature=0.0,
+                        max_output_tokens=1024,
+                        response_mime_type="application/json",
+                    ),
+                )
+                parsed = _parse_json_object(response.text or "")
+                return RoRExtractionResult(
+                    owner_name=str(parsed.get("owner_name") or "").strip()[:150],
+                    khata_no=str(parsed.get("khata_no") or "").strip()[:80],
+                    plot_no=str(parsed.get("plot_no") or "").strip()[:80],
+                    area_acres=str(parsed.get("area_acres") or "").strip()[:32],
+                    district=str(parsed.get("district") or "").strip()[:100],
+                    village=str(parsed.get("village") or "").strip()[:120],
+                    document_looks_like_sensitive_id=bool(
+                        parsed.get("document_looks_like_sensitive_id", False)
+                    ),
+                    provider=self.provider_name,
+                    model=model_name,
+                )
+            except Exception as exc:
+                last_exc = exc
+                logger.warning("Gemini Vision attempt failed on model=%s: %s", model_name, exc)
+
+        raise VisionProviderError(
+            "Could not audit this RoR image with Gemini Vision right now. Please try again."
+        ) from last_exc

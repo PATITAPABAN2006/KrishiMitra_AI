@@ -724,7 +724,7 @@ export default function VoiceAssistantPage() {
               onClick={() => setShowFlags((prev) => !prev)}
               className="cursor-pointer rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-medium text-amber-200 transition hover:bg-amber-400/20"
             >
-              ⚠️ Why did my money stop? / ମୋ ଟଙ୍କା କାହିଁକି ବନ୍ଦ ହେଲା?
+              ⚠️ Why did my money stop? 
             </button>
           </div>
 
