@@ -123,6 +123,6 @@ describe("VoiceAssistantPage (Unified Auto-Speaking AI Assistant)", () => {
     fireEvent.click(screen.getByRole("button", { name: /npci dbt mapper inactive/i }));
 
     expect(await screen.findByText(/fix-it action card/i)).toBeInTheDocument();
-    expect(screen.getByText(/your bank branch/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/fix-it action card/i)).toHaveTextContent(/your bank branch/i);
   });
 });

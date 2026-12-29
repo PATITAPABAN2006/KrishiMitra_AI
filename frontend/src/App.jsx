@@ -8,6 +8,8 @@ import SchemeDetailPage from "./pages/SchemeDetailPage";
 import SchemesPage from "./pages/SchemesPage";
 import ProtectedRoute from "./routes/ProtectedRoute";
 import VoiceAssistantPage from "./pages/VoiceAssistantPage";
+import ApplicationsPage from "./pages/ApplicationsPage";
+import QuickFillPage from "./pages/QuickFillPage";
 
 export default function App() {
   return (
@@ -56,6 +58,15 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="/applications"
+          element={
+            <ProtectedRoute>
+              <ApplicationsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="/quick-fill/:token" element={<QuickFillPage />} />
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </Layout>

@@ -51,6 +51,9 @@ export default function Layout({ children }) {
                 <NavLink to="/voice" className={navLinkClass}>
                   Voice Assistant
                 </NavLink>
+                <NavLink to="/applications" className={navLinkClass}>
+                  Applications
+                </NavLink>
                 <span className="ml-2 max-w-48 truncate rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs text-emerald-100">
                   {user?.email}
                 </span>
@@ -127,6 +130,13 @@ export default function Layout({ children }) {
                     className={navLinkClass}
                   >
                     Voice Assistant
+                  </NavLink>
+                  <NavLink
+                    to="/applications"
+                    onClick={() => setMenuOpen(false)}
+                    className={navLinkClass}
+                  >
+                    Applications
                   </NavLink>
                   <button
                     type="button"
